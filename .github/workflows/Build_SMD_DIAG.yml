@@ -31,37 +31,41 @@ jobs:
           cd kernel
           git checkout $KERNEL_COMMIT
 
-      - name: Prepare in-tree module build
+      - name: Build full kernel (generates complete Module.symvers)
         run: |
           cd kernel
           make ARCH=arm64 ufi003_defconfig
           scripts/config --enable MODULES
           make ARCH=arm64 olddefconfig
-          cp $GITHUB_WORKSPACE/$MODULE_DIR/smd_diag.c drivers/rpmsg/smd_diag.c
-          printf '\nobj-m += smd_diag.o\n' >> drivers/rpmsg/Makefile
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-            prepare modules_prepare
+          # Full build so Module.symvers contains all exported kernel symbols.
+          # Needed for external/in-tree module modpost resolution.
+          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            vmlinux modules 2>&1 | tail -30
+          echo "Module.symvers lines: $(wc -l < Module.symvers)"
 
       - name: Build smd_diag module in-tree
         run: |
           cd kernel
+          cp $GITHUB_WORKSPACE/$MODULE_DIR/smd_diag.c drivers/rpmsg/smd_diag.c
+          printf '\nobj-m += smd_diag.o\n' >> drivers/rpmsg/Makefile
           set +e
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             M=drivers/rpmsg modules 2>&1 | tee /tmp/build.log
           rc=${PIPESTATUS[0]}
           set -e
           echo "BUILD_RC=$rc"
-          # surface real errors as annotations
           grep -nE 'error:|Error|undefined!|fatal error|WARNING: modpost' /tmp/build.log | head -30 | while IFS= read -r ln; do
             echo "::error::$ln"
           done
           exit $rc
 
-      - name: Show result
+      - name: Collect result
         if: success()
         run: |
           ls -la kernel/drivers/rpmsg/smd_diag.ko
           file kernel/drivers/rpmsg/smd_diag.ko
+          aarch64-linux-gnu-readelf -h kernel/drivers/rpmsg/smd_diag.ko | \
+            grep -E 'Machine|Class'
           mkdir -p $MODULE_DIR/out
           cp kernel/drivers/rpmsg/smd_diag.ko $MODULE_DIR/out/
 
