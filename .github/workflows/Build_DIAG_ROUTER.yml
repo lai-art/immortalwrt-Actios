@@ -1,0 +1,60 @@
+name: Build diag-router (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/Build_DIAG_ROUTER.yml'
+      - 'diag-router.patch'
+
+env:
+  ROUTER_DIR: diag-router
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install cross toolchain + arm64 libudev
+        run: |
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            linux-libc-dev-arm64 libudev-dev:arm64
+
+      - name: Clone linux-msm/diag and apply patch
+        run: |
+          git clone --depth 1 https://github.com/linux-msm/diag.git $ROUTER_DIR
+          cd $ROUTER_DIR
+          git apply $GITHUB_WORKSPACE/diag-router.patch
+          grep -A4 'Fallback for mainline' router/peripheral-rpmsg.c
+
+      - name: Build diag-router (udev backend only, no QRTR)
+        run: |
+          cd $ROUTER_DIR
+          set +e
+          make HAVE_LIBUDEV=1 HAVE_LIBQRTR=0 CC=aarch64-linux-gnu-gcc \
+            2>&1 | tee /tmp/router_build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "BUILD_RC=$rc"
+          grep -nE 'error:|Error|undefined reference|fatal error' /tmp/router_build.log | head -30 | while IFS= read -r ln; do
+            echo "::error::$ln"
+          done
+          exit $rc
+
+      - name: Show result
+        if: success()
+        run: |
+          ls -la ${{ env.ROUTER_DIR }}/diag-router
+          file ${{ env.ROUTER_DIR }}/diag-router
+
+      - name: Upload diag-router
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag-router
+          path: ${{ env.ROUTER_DIR }}/diag-router
+          if-no-files-found: error
