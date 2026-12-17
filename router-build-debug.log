@@ -1,0 +1,41 @@
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/app_cmds.o router/app_cmds.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/circ_buf.o router/circ_buf.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/common_cmds.o router/common_cmds.c
+router/common_cmds.c: In function ‘handle_logging_configuration’:
+router/common_cmds.c:116:44: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  116 |                 diag_cmd_get_log_range(resp.ranges, MAX_EQUIP_ID);
+      |                                        ~~~~^~~~~~~
+router/common_cmds.c: In function ‘handle_extended_message_configuration’:
+router/common_cmds.c:366:58: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  366 |                 if (diag_cmd_set_msg_mask(req->range, req->masks) == 0) {
+      |                                                       ~~~^~~~~~~
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/diag.o router/diag.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/diag_cntl.o router/diag_cntl.c
+router/diag_cntl.c: In function ‘diag_cntl_recv’:
+router/diag_cntl.c:270:17: warning: ‘first’ may be used uninitialized in this function [-Wmaybe-uninitialized]
+  270 |                 warnx("cntl %s: registered %u range(s), first 0x%x last 0x%x",
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  271 |                       peripheral->name, pkt->count_entries, first, last);
+      |                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+router/diag_cntl.c:238:22: note: ‘first’ was declared here
+  238 |         unsigned int first;
+      |                      ^~~~~
+router/diag_cntl.c:270:17: warning: ‘last’ may be used uninitialized in this function [-Wmaybe-uninitialized]
+  270 |                 warnx("cntl %s: registered %u range(s), first 0x%x last 0x%x",
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  271 |                       peripheral->name, pkt->count_entries, first, last);
+      |                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+router/diag_cntl.c:239:22: note: ‘last’ was declared here
+  239 |         unsigned int last;
+      |                      ^~~~
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/dm.o router/dm.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/hdlc.o router/hdlc.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/masks.o router/masks.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/mbuf.o router/mbuf.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/peripheral.o router/peripheral.c
+aarch64-linux-gnu-gcc -Wall -g -O2 -DHAS_LIBUDEV=1   -c -o router/router.o router/router.c
+router/router.c: In function ‘diag_client_handle_command’:
+router/router.c:148:66: error: invalid use of undefined type ‘struct diag_client’
+  148 |                 warnx("bad command 0x%x from %s", data[0], client->name);
+      |                                                                  ^~
+make: *** [<builtin>: router/router.o] Error 1
