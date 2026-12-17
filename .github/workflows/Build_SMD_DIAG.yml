@@ -37,7 +37,9 @@ jobs:
       - name: Build smd_diag module
         run: |
           make -C kernel M=$GITHUB_WORKSPACE/$MODULE_DIR ARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- modules
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS=-I$GITHUB_WORKSPACE/kernel/drivers/rpmsg \
+            modules
 
       - name: Show result
         run: |
