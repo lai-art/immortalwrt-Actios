@@ -312,7 +312,7 @@ index 5e5e0e3..c054f3e 100644
 -	return 0;
 -}
 diff --git a/router/router.c b/router/router.c
-index cdd7109..8c8e67c 100644
+index cdd7109..3f589ab 100644
 --- a/router/router.c
 +++ b/router/router.c
 @@ -98,8 +98,11 @@ static int diag_cmd_dispatch(struct diag_client *client, uint8_t *ptr,
@@ -332,7 +332,7 @@ index cdd7109..8c8e67c 100644
  
  	switch (ret) {
  	case -ENOENT:
-+		warnx("bad command 0x%x from %s", data[0], client->name);
++		warnx("bad command 0x%x len %zu", data[0], len);
  		diag_rsp_bad_command(client, data, len, DIAG_CMD_RSP_BAD_COMMAND);
  		break;
  	case -EINVAL:
