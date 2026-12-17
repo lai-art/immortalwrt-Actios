@@ -13,16 +13,33 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install cross toolchain + arm64 libc headers
         run: |
+          export DEBIAN_FRONTEND=noninteractive
           sudo dpkg --add-architecture arm64
-          sudo apt-get update
+          for i in 1 2 3; do
+            sudo apt-get update 2>&1 | tee /tmp/apt.log && break
+            echo "apt-get update attempt $i failed, retrying"
+            sleep 5
+          done
+          set +e
           sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
-            linux-libc-dev:arm64
+            linux-libc-dev:arm64 2>&1 | tee -a /tmp/apt.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "APT_RC=$rc"
+          if [ $rc -ne 0 ]; then
+            grep -nE '^E:|Err:|Unable to locate|not found|conflict' /tmp/apt.log | tail -20 | while IFS= read -r ln; do
+              echo "::error::$ln"
+            done
+            exit 1
+          fi
 
       - name: Clone linux-msm/diag and apply patch
         run: |
@@ -40,10 +57,12 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           echo "BUILD_RC=$rc"
-          grep -nE 'error:|Error|undefined reference|fatal error' /tmp/router_build.log | head -30 | while IFS= read -r ln; do
-            echo "::error::$ln"
-          done
-          exit $rc
+          if [ $rc -ne 0 ]; then
+            grep -nE 'error:|Error|undefined reference|fatal error' /tmp/router_build.log | head -30 | while IFS= read -r ln; do
+              echo "::error::$ln"
+            done
+            exit 1
+          fi
 
       - name: Show result
         if: success()
@@ -58,3 +77,14 @@ jobs:
           name: diag-router
           path: ${{ env.ROUTER_DIR }}/diag-router
           if-no-files-found: error
+
+      - name: Debug log commit (on failure)
+        if: failure()
+        run: |
+          cp /tmp/apt.log apt-debug.log 2>/dev/null || true
+          cp /tmp/router_build.log router-build-debug.log 2>/dev/null || true
+          git config user.email "ci@lai-art.local"
+          git config user.name "ci"
+          git add apt-debug.log router-build-debug.log
+          git commit -m "debug: build logs" || true
+          git push || true
