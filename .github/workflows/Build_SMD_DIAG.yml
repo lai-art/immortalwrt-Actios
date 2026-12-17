@@ -31,37 +31,36 @@ jobs:
           cd kernel
           git checkout $KERNEL_COMMIT
 
-      - name: Prepare kernel with in-tree ufi003_defconfig
+      - name: Prepare in-tree module build
         run: |
           cd kernel
           make ARCH=arm64 ufi003_defconfig
-          # ensure CONFIG_MODULES so modpost has symbol table
           scripts/config --enable MODULES
           make ARCH=arm64 olddefconfig
+          # place source inside kernel tree so modpost resolves all symbols
+          cp $GITHUB_WORKSPACE/$MODULE_DIR/smd_diag.c drivers/rpmsg/smd_diag.c
+          printf '\nobj-m += smd_diag.o\n' >> drivers/rpmsg/Makefile
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             prepare modules_prepare
-          # external modules need a Module.symvers; empty is fine if
-          # CONFIG_MODVERSIONS is off (avoids all-symbols-undefined)
-          [ -f Module.symvers ] || touch Module.symvers
-          echo "Module.symvers lines: $(wc -l < Module.symvers)"
 
-      - name: Build smd_diag module
+      - name: Build smd_diag module in-tree
         run: |
-          make -C kernel M=$GITHUB_WORKSPACE/$MODULE_DIR ARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            KCFLAGS=-I$GITHUB_WORKSPACE/kernel/drivers/rpmsg \
-            modules
+          cd kernel
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            M=drivers/rpmsg modules
 
       - name: Show result
         run: |
-          ls -la $MODULE_DIR/smd_diag.ko
-          file $MODULE_DIR/smd_diag.ko
-          aarch64-linux-gnu-readelf -h $MODULE_DIR/smd_diag.ko | \
+          ls -la kernel/drivers/rpmsg/smd_diag.ko
+          file kernel/drivers/rpmsg/smd_diag.ko
+          aarch64-linux-gnu-readelf -h kernel/drivers/rpmsg/smd_diag.ko | \
             grep -E 'Machine|Class'
+          mkdir -p $MODULE_DIR/out
+          cp kernel/drivers/rpmsg/smd_diag.ko $MODULE_DIR/out/
 
       - name: Upload module
         uses: actions/upload-artifact@v4
         with:
           name: smd_diag-ko
-          path: ${{ env.MODULE_DIR }}/smd_diag.ko
+          path: ${{ env.MODULE_DIR }}/out/smd_diag.ko
           if-no-files-found: error
