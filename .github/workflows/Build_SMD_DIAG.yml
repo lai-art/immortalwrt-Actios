@@ -35,8 +35,15 @@ jobs:
         run: |
           cd kernel
           make ARCH=arm64 ufi003_defconfig
+          # ensure CONFIG_MODULES so modpost has symbol table
+          scripts/config --enable MODULES
+          make ARCH=arm64 olddefconfig
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             prepare modules_prepare
+          # external modules need a Module.symvers; empty is fine if
+          # CONFIG_MODVERSIONS is off (avoids all-symbols-undefined)
+          [ -f Module.symvers ] || touch Module.symvers
+          echo "Module.symvers lines: $(wc -l < Module.symvers)"
 
       - name: Build smd_diag module
         run: |
