@@ -11,7 +11,7 @@ index 3565102..3474347 100644
  ifeq ($(HAVE_LIBQRTR),1)
  CFLAGS += -DHAS_LIBQRTR=1
 diff --git a/router/peripheral-rpmsg.c b/router/peripheral-rpmsg.c
-index 5e5e0e3..1571c76 100644
+index 5e5e0e3..c054f3e 100644
 --- a/router/peripheral-rpmsg.c
 +++ b/router/peripheral-rpmsg.c
 @@ -34,10 +34,10 @@
@@ -26,18 +26,21 @@ index 5e5e0e3..1571c76 100644
  #include <netdb.h>
  #include <stdint.h>
  #include <stdio.h>
-@@ -249,25 +249,88 @@ static void devnode_remove(const char *devnode)
- 	free(node->rproc);
+@@ -234,40 +234,80 @@ static void devnode_add(const char *devnode, const char *name, const char *rproc
+ 	list_add(&devnodes, &node->node);
  }
  
--static const char *peripheral_udev_get_name(struct udev_device *dev)
+-static void devnode_remove(const char *devnode)
 +/* Read a one-line sysfs attribute into a malloc'd string (or NULL). */
 +static char *read_sys_attr(const char *path)
  {
--	return udev_device_get_sysattr_value(dev, "name");
+-	struct devnode *node;
 +	FILE *f;
 +	char buf[128];
-+
+ 
+-	node = devnode_get(devnode);
+-	if (!node)
+-		return;
 +	f = fopen(path, "r");
 +	if (!f)
 +		return NULL;
@@ -48,78 +51,79 @@ index 5e5e0e3..1571c76 100644
 +	fclose(f);
 +	buf[strcspn(buf, "\n")] = '\0';
 +	return strdup(buf);
- }
- 
--static const char *peripheral_udev_get_remoteproc(struct udev_device *dev)
-+static char *basename_alloc(const char *path)
- {
--	struct udev_device *parent;
--	const char *p;
-+	const char *slash = strrchr(path, '/');
- 
--	parent = udev_device_get_parent(dev);
--	if (!parent)
--		return NULL;
-+	return strdup(slash ? slash + 1 : path);
 +}
-+
-+/* Scan /sys/class/rpmsg/* for char devices (e.g. /dev/diag0) backed by
-+ * SMD DIAG channels. Replaces the upstream udev-based discovery:
-+ * mainline rpmsg_device exposes no "rpmsg_name" attribute, and this
-+ * build must not depend on libudev.
+ 
+-	list_del(&node->node);
++static int peripheral_create(const char *rproc, const char *channel);
+ 
+-	free(node->name);
+-	free(node->devnode);
+-	free(node->rproc);
+-}
++/*
++ * Scan /sys/class/rpmsg/* for the char devices created by smd_diag
++ * (e.g. /dev/diag0 with a "name" attribute of "DIAG_CNTL", /dev/diag1
++ * with "DIAG"). Replaces the upstream libudev-based discovery:
++ * mainline rpmsg_device has no "rpmsg_name" attribute and this build
++ * must not depend on libudev.
++ *
++ * All devices found here belong to the same modem SMD link, so they
++ * share one synthetic rproc name; peripheral_open() then pairs the
++ * "/dev/diagN" nodes by their "name" attribute ("DIAG" / "DIAG_CNTL").
 + */
++#define RPMSG_RPROC_NAME "modem"
+ 
+-static const char *peripheral_udev_get_name(struct udev_device *dev)
 +static void peripheral_rpmsg_scan(void)
-+{
+ {
+-	return udev_device_get_sysattr_value(dev, "name");
+-}
 +	DIR *dir;
 +	struct dirent *de;
-+
+ 
+-static const char *peripheral_udev_get_remoteproc(struct udev_device *dev)
+-{
+-	struct udev_device *parent;
+-	const char *p;
 +	dir = opendir("/sys/class/rpmsg");
 +	if (!dir) {
 +		warn("cannot open /sys/class/rpmsg");
 +		return;
 +	}
-+
+ 
+-	parent = udev_device_get_parent(dev);
+-	if (!parent)
+-		return NULL;
 +	while ((de = readdir(dir)) != NULL) {
-+		char path[256];
++		char path[320];
 +		char devnode[128];
-+		char target[256];
 +		char *name;
-+		char *rproc;
-+		ssize_t n;
 +
 +		if (de->d_name[0] == '.')
 +			continue;
 +
-+		snprintf(path, sizeof(path), "/sys/class/rpmsg/%s", de->d_name);
-+
-+		name = read_sys_attr(path "/name");
++		/* only expose nodes that have a channel "name" attribute */
++		snprintf(path, sizeof(path), "/sys/class/rpmsg/%s/name",
++			 de->d_name);
++		name = read_sys_attr(path);
 +		if (!name)
 +			continue;
++
++		snprintf(devnode, sizeof(devnode), "/dev/%s", de->d_name);
++
++		devnode_add(devnode, name, RPMSG_RPROC_NAME);
++		peripheral_create(RPMSG_RPROC_NAME, name);
++
++		free(name);
++	}
  
 -	p = udev_device_get_sysattr_value(parent, "rpmsg_name");
 -	if (p)
 -		return p;
-+		snprintf(devnode, sizeof(devnode), "/dev/%s", de->d_name);
- 
--	return peripheral_udev_get_remoteproc(parent);
-+		n = readlink(path "/device", target, sizeof(target) - 1);
-+		if (n <= 0) {
-+			free(name);
-+			continue;
-+		}
-+		target[n] = '\0';
-+		rproc = basename_alloc(target);
-+
-+		devnode_add(devnode, name, rproc);
-+		peripheral_create(rproc, name);
-+
-+		free(name);
-+		free(rproc);
-+	}
-+
 +	closedir(dir);
 +}
-+
+ 
+-	return peripheral_udev_get_remoteproc(parent);
 +int peripheral_rpmsg_init(void)
 +{
 +	peripheral_rpmsg_scan();
@@ -127,7 +131,7 @@ index 5e5e0e3..1571c76 100644
  }
  
  static int rpmsg_perif_cntl_recv(int fd, void *data)
-@@ -390,94 +453,3 @@ static int peripheral_create(const char *rproc, const char *channel)
+@@ -390,94 +430,3 @@ static int peripheral_create(const char *rproc, const char *channel)
  
  	return 0;
  }

@@ -19,36 +19,46 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install cross toolchain + arm64 libc headers
+      - name: Install cross toolchain + arm64 kernel headers
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          sudo dpkg --add-architecture arm64
+          ok=0
           for i in 1 2 3; do
-            sudo apt-get update 2>&1 | tee /tmp/apt.log && break
-            echo "apt-get update attempt $i failed, retrying"
+            {
+              echo "=== attempt $i ==="
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends \
+                gcc-aarch64-linux-gnu \
+                libc6-dev-arm64-cross \
+                linux-libc-dev-arm64-cross
+            } 2>&1 | tee -a /tmp/apt.log
+            rc=${PIPESTATUS[0]}
+            echo "APT_RC=$rc"
+            if [ "$rc" -eq 0 ]; then
+              ok=1
+              break
+            fi
+            echo "apt attempt $i failed, retrying"
             sleep 5
           done
-          set +e
-          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
-            linux-libc-dev:arm64 2>&1 | tee -a /tmp/apt.log
-          rc=${PIPESTATUS[0]}
-          set -e
-          echo "APT_RC=$rc"
-          if [ $rc -ne 0 ]; then
-            grep -nE '^E:|Err:|Unable to locate|not found|conflict' /tmp/apt.log | tail -20 | while IFS= read -r ln; do
+          if [ "$ok" != 1 ]; then
+            echo "::error::apt install failed after 3 attempts"
+            grep -nE '^E:|Err:|Unable to locate|not found|conflict|has no installation' /tmp/apt.log | tail -20 | while IFS= read -r ln; do
               echo "::error::$ln"
             done
             exit 1
           fi
+          aarch64-linux-gnu-gcc --version | head -1
+          ls -l /usr/aarch64-linux-gnu/include/linux/usb/functionfs.h
 
       - name: Clone linux-msm/diag and apply patch
         run: |
           git clone --depth 1 https://github.com/linux-msm/diag.git $ROUTER_DIR
           cd $ROUTER_DIR
-          git apply $GITHUB_WORKSPACE/diag-router.patch
+          git apply --whitespace=nowarn $GITHUB_WORKSPACE/diag-router.patch
           grep -c 'peripheral_rpmsg_scan' router/peripheral-rpmsg.c
 
-      - name: Build diag-router (udev backend only, no QRTR)
+      - name: Build diag-router (sysfs backend, no QRTR)
         run: |
           cd $ROUTER_DIR
           set +e
@@ -67,7 +77,7 @@ jobs:
       - name: Show result
         if: success()
         run: |
-          ls -la ${{ env.ROUTER_DIR }}/diag-router
+          ls -la ${{ env.ROUTER_DIR }}/diag-router ${{ env.ROUTER_DIR }}/send_data
           file ${{ env.ROUTER_DIR }}/diag-router
 
       - name: Upload diag-router
@@ -75,16 +85,22 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: diag-router
-          path: ${{ env.ROUTER_DIR }}/diag-router
+          path: |
+            ${{ env.ROUTER_DIR }}/diag-router
+            ${{ env.ROUTER_DIR }}/send_data
           if-no-files-found: error
 
       - name: Debug log commit (on failure)
         if: failure()
+        continue-on-error: true
         run: |
+          set -x
           cp /tmp/apt.log apt-debug.log 2>/dev/null || true
           cp /tmp/router_build.log router-build-debug.log 2>/dev/null || true
           git config user.email "ci@lai-art.local"
           git config user.name "ci"
-          git add apt-debug.log router-build-debug.log
-          git commit -m "debug: build logs" || true
-          git push || true
+          for f in apt-debug.log router-build-debug.log; do
+            [ -f "$f" ] && git add -f "$f"
+          done
+          git diff --cached --quiet || git commit -m "debug: build logs [skip ci]"
+          git push origin HEAD:main || true
