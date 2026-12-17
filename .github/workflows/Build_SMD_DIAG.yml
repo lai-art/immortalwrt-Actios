@@ -1,0 +1,55 @@
+name: Build MSM8916 SMD DIAG module
+
+on:
+  workflow_dispatch:
+
+env:
+  KERNEL_REPO: https://github.com/msm8916-mainline/linux.git
+  KERNEL_COMMIT: 93a71ee9468dd8d47a9e082e5d818608f08712e3
+  MODULE_DIR: diag-module
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu bc bison flex \
+            libssl-dev libelf-dev dwarves build-essential
+
+      - name: Clone kernel at exact UFI003 commit
+        run: |
+          git clone --filter=blob:none --no-checkout $KERNEL_REPO kernel
+          cd kernel
+          git checkout $KERNEL_COMMIT
+
+      - name: Prepare kernel with device config
+        run: |
+          cd kernel
+          cp ../$MODULE_DIR/device.config .config
+          make ARCH=arm64 olddefconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            prepare modules_prepare
+
+      - name: Build smd_diag module
+        run: |
+          make -C kernel M=$GITHUB_WORKSPACE/$MODULE_DIR ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- modules
+
+      - name: Show result
+        run: |
+          ls -la $MODULE_DIR/smd_diag.ko
+          file $MODULE_DIR/smd_diag.ko
+          aarch64-linux-gnu-readelf -h $MODULE_DIR/smd_diag.ko | \
+            grep -E 'Machine|Class'
+
+      - name: Upload module
+        uses: actions/upload-artifact@v4
+        with:
+          name: smd_diag-ko
+          path: ${{ env.MODULE_DIR }}/smd_diag.ko
+          if-no-files-found: error
