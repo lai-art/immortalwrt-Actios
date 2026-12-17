@@ -10,6 +10,35 @@ index 3565102..3474347 100644
  endif
  ifeq ($(HAVE_LIBQRTR),1)
  CFLAGS += -DHAS_LIBQRTR=1
+diff --git a/router/diag.c b/router/diag.c
+index a65d348..401a144 100644
+--- a/router/diag.c
++++ b/router/diag.c
+@@ -139,6 +139,9 @@ int main(int argc, char **argv)
+ 	int ret;
+ 	int c;
+ 
++	setbuf(stdout, NULL);
++	setbuf(stderr, NULL);
++
+ 	for (;;) {
+ 		c = getopt(argc, argv, "hs:u:");
+ 		if (c < 0)
+diff --git a/router/diag_cntl.c b/router/diag_cntl.c
+index 7c94ac9..306fab8 100644
+--- a/router/diag_cntl.c
++++ b/router/diag_cntl.c
+@@ -266,6 +266,10 @@ static int diag_cntl_register(struct peripheral *peripheral,
+ 		list_add(&diag_cmds, &dc->node);
+ 	}
+ 
++	if (pkt->count_entries)
++		warnx("cntl %s: registered %u range(s), first 0x%x last 0x%x",
++		      peripheral->name, pkt->count_entries, first, last);
++
+ 	return 0;
+ }
+ 
 diff --git a/router/dm.c b/router/dm.c
 index 94e174c..70e9547 100644
 --- a/router/dm.c
@@ -34,6 +63,38 @@ index 94e174c..70e9547 100644
  	return dm_send_flow(dm, ptr, len, NULL);
  }
  
+diff --git a/router/hdlc.c b/router/hdlc.c
+index 9b70a63..c1e8ac1 100644
+--- a/router/hdlc.c
++++ b/router/hdlc.c
+@@ -140,6 +140,9 @@ void *hdlc_decode_one(struct hdlc_decoder *hdlc, struct circ_buf *buf,
+ 		buf->tail = (buf->tail + 1) & (HDLC_BUF_SIZE - 1);
+ 
+ 		if (ch == 0x7e) {
++			/* leading / idle flags: ignore empty frame */
++			if (hdlc->raw == hdlc->raw_buf)
++				continue;
+ 			break;
+ 		} else if (ch == 0x7d) {
+ 			hdlc->escape = 0x20;
+@@ -147,11 +150,14 @@ void *hdlc_decode_one(struct hdlc_decoder *hdlc, struct circ_buf *buf,
+ 			*hdlc->raw++ = ch ^ hdlc->escape;
+ 			hdlc->escape = 0;
+ 		}
+-
+ 	}
+ 
+-	if (hdlc->raw == hdlc->raw_buf)
+-		return NULL;
++	if (hdlc->raw - hdlc->raw_buf < 2) {
++		/* runt frame: drop it and look for the next one */
++		hdlc->raw = hdlc->raw_buf;
++		hdlc->escape = 0;
++		return hdlc_decode_one(hdlc, buf, msglen);
++	}
+ 
+ 	hdlc->raw--;
+ 	hdlc->raw--;
 diff --git a/router/peripheral-rpmsg.c b/router/peripheral-rpmsg.c
 index 5e5e0e3..c054f3e 100644
 --- a/router/peripheral-rpmsg.c
@@ -250,19 +311,74 @@ index 5e5e0e3..c054f3e 100644
 -
 -	return 0;
 -}
+diff --git a/router/router.c b/router/router.c
+index cdd7109..8c8e67c 100644
+--- a/router/router.c
++++ b/router/router.c
+@@ -98,8 +98,11 @@ static int diag_cmd_dispatch(struct diag_client *client, uint8_t *ptr,
+ 
+ 		if (dc->cb)
+ 			dc->cb(client, ptr, len);
+-		else
++		else {
++			warnx("forward cmd 0x%x len %zu -> %s",
++			      ptr[0], len, dc->peripheral->name);
+ 			peripheral_send(dc->peripheral, ptr, len);
++		}
+ 
+ 		handled++;
+ 	}
+@@ -142,6 +145,7 @@ int diag_client_handle_command(struct diag_client *client, uint8_t *data, size_t
+ 
+ 	switch (ret) {
+ 	case -ENOENT:
++		warnx("bad command 0x%x from %s", data[0], client->name);
+ 		diag_rsp_bad_command(client, data, len, DIAG_CMD_RSP_BAD_COMMAND);
+ 		break;
+ 	case -EINVAL:
 diff --git a/router/usb.c b/router/usb.c
-index b0eddc8..28f74e9 100644
+index b0eddc8..029731e 100644
 --- a/router/usb.c
 +++ b/router/usb.c
-@@ -281,6 +281,7 @@ static int diag_ffs_recv(struct mbuf *mbuf, void *data)
- 	struct circ_buf recv_buf = {0};
- 	struct usb_handle *ffs = data;
+@@ -212,6 +212,8 @@ struct usb_handle {
  
-+	warnx("ffs out %zu bytes", (size_t)mbuf->offset);
- 	memcpy(recv_buf.buf, mbuf->data, mbuf->offset);
- 	recv_buf.tail = 0;
- 	recv_buf.head = mbuf->offset;
-@@ -305,6 +306,8 @@ static int ep0_recv(int fd, void *data)
+ 	struct diag_client *dm;
+ 	struct list_head outq;
++
++	struct circ_buf recv_buf;
+ };
+ 
+ static int ffs_diag_init(const char *ffs_name, struct usb_handle *h)
+@@ -278,14 +280,23 @@ err_out:
+ 
+ static int diag_ffs_recv(struct mbuf *mbuf, void *data)
+ {
+-	struct circ_buf recv_buf = {0};
+ 	struct usb_handle *ffs = data;
++	struct circ_buf *buf = &ffs->recv_buf;
++	size_t len = mbuf->offset;
++	size_t i;
++
++	warnx("ffs out %zu bytes", len);
++
++	for (i = 0; i < len; i++) {
++		size_t next = (buf->head + 1) & (HDLC_BUF_SIZE - 1);
+ 
+-	memcpy(recv_buf.buf, mbuf->data, mbuf->offset);
+-	recv_buf.tail = 0;
+-	recv_buf.head = mbuf->offset;
++		if (next == buf->tail)
++			break;
++		buf->buf[buf->head] = mbuf->data[i];
++		buf->head = next;
++	}
+ 
+-	dm_decode_data(ffs->dm, &recv_buf);
++	dm_decode_data(ffs->dm, buf);
+ 
+ 	mbuf->offset = 0;
+ 	list_add(&ffs->outq, &mbuf->node);
+@@ -305,6 +316,8 @@ static int ep0_recv(int fd, void *data)
  		return 0;
  	}
  
@@ -271,7 +387,7 @@ index b0eddc8..28f74e9 100644
  	switch (event.type) {
  	case FUNCTIONFS_ENABLE:
  		watch_add_readq(ffs->bulk_out, &ffs->outq, diag_ffs_recv, ffs);
-@@ -345,5 +348,8 @@ int diag_usb_open(const char *ffs_name)
+@@ -345,5 +358,8 @@ int diag_usb_open(const char *ffs_name)
  
  	ffs->dm = dm_add("USB client", -1, ffs->bulk_in, true);
  
