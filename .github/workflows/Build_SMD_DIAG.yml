@@ -37,7 +37,6 @@ jobs:
           make ARCH=arm64 ufi003_defconfig
           scripts/config --enable MODULES
           make ARCH=arm64 olddefconfig
-          # place source inside kernel tree so modpost resolves all symbols
           cp $GITHUB_WORKSPACE/$MODULE_DIR/smd_diag.c drivers/rpmsg/smd_diag.c
           printf '\nobj-m += smd_diag.o\n' >> drivers/rpmsg/Makefile
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
@@ -46,19 +45,28 @@ jobs:
       - name: Build smd_diag module in-tree
         run: |
           cd kernel
+          set +e
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-            M=drivers/rpmsg modules
+            M=drivers/rpmsg modules 2>&1 | tee /tmp/build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "BUILD_RC=$rc"
+          # surface real errors as annotations
+          grep -nE 'error:|Error|undefined!|fatal error|WARNING: modpost' /tmp/build.log | head -30 | while IFS= read -r ln; do
+            echo "::error::$ln"
+          done
+          exit $rc
 
       - name: Show result
+        if: success()
         run: |
           ls -la kernel/drivers/rpmsg/smd_diag.ko
           file kernel/drivers/rpmsg/smd_diag.ko
-          aarch64-linux-gnu-readelf -h kernel/drivers/rpmsg/smd_diag.ko | \
-            grep -E 'Machine|Class'
           mkdir -p $MODULE_DIR/out
           cp kernel/drivers/rpmsg/smd_diag.ko $MODULE_DIR/out/
 
       - name: Upload module
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: smd_diag-ko
