@@ -10,6 +10,30 @@ index 3565102..3474347 100644
  endif
  ifeq ($(HAVE_LIBQRTR),1)
  CFLAGS += -DHAS_LIBQRTR=1
+diff --git a/router/dm.c b/router/dm.c
+index 94e174c..70e9547 100644
+--- a/router/dm.c
++++ b/router/dm.c
+@@ -243,8 +243,10 @@ int dm_recv(int fd, void* data)
+ static int dm_send_flow(struct diag_client *dm, const void *ptr, size_t len,
+ 			    struct watch_flow *flow)
+ {
+-	if (dm && !dm->enabled)
++	if (dm && !dm->enabled) {
++		warnx("dm %s disabled: drop %zu bytes", dm->name, len);
+ 		return 0;
++	}
+ 
+ 	switch (dm->encode_type) {
+ 	case DIAG_ENCODE_RAW:
+@@ -272,6 +274,7 @@ static int dm_send_flow(struct diag_client *dm, const void *ptr, size_t len,
+  */
+ int dm_send(struct diag_client *dm, const void *ptr, size_t len)
+ {
++	warnx("dm_send %s %zu bytes", dm->name, len);
+ 	return dm_send_flow(dm, ptr, len, NULL);
+ }
+ 
 diff --git a/router/peripheral-rpmsg.c b/router/peripheral-rpmsg.c
 index 5e5e0e3..c054f3e 100644
 --- a/router/peripheral-rpmsg.c
@@ -226,3 +250,57 @@ index 5e5e0e3..c054f3e 100644
 -
 -	return 0;
 -}
+diff --git a/router/usb.c b/router/usb.c
+index b0eddc8..28f74e9 100644
+--- a/router/usb.c
++++ b/router/usb.c
+@@ -281,6 +281,7 @@ static int diag_ffs_recv(struct mbuf *mbuf, void *data)
+ 	struct circ_buf recv_buf = {0};
+ 	struct usb_handle *ffs = data;
+ 
++	warnx("ffs out %zu bytes", (size_t)mbuf->offset);
+ 	memcpy(recv_buf.buf, mbuf->data, mbuf->offset);
+ 	recv_buf.tail = 0;
+ 	recv_buf.head = mbuf->offset;
+@@ -305,6 +306,8 @@ static int ep0_recv(int fd, void *data)
+ 		return 0;
+ 	}
+ 
++	warnx("ffs event type=%u", event.type);
++
+ 	switch (event.type) {
+ 	case FUNCTIONFS_ENABLE:
+ 		watch_add_readq(ffs->bulk_out, &ffs->outq, diag_ffs_recv, ffs);
+@@ -345,5 +348,8 @@ int diag_usb_open(const char *ffs_name)
+ 
+ 	ffs->dm = dm_add("USB client", -1, ffs->bulk_in, true);
+ 
++	warnx("diag usb ready: ep0=%d out=%d in=%d",
++	      ffs->ep0, ffs->bulk_out, ffs->bulk_in);
++
+ 	return 0;
+ }
+diff --git a/router/watch.c b/router/watch.c
+index 21ea4c4..003469f 100644
+--- a/router/watch.c
++++ b/router/watch.c
+@@ -403,8 +403,18 @@ static void watch_handle_eventfd(int evfd, aio_context_t ioctx)
+ 			if (iocb->aio_fildes == w->fd) {
+ 				assert(w->pending_aio);
+ 
+-				if (ev[i].res == -EAGAIN)
++				if (ev[i].res == -EAGAIN) {
++					/* fd not ready: put the mbuf back and let
++					 * watch_run resubmit on next iteration */
++					if (w->pending_aio)
++						list_add(w->queue, &w->pending_aio->node);
++					w->pending_aio = NULL;
+ 					continue;
++				}
++
++				if (ev[i].res < 0)
++					fprintf(stderr, "diag-router: aio fd=%d res=%lld\n",
++						w->fd, (long long)ev[i].res);
+ 
+ 				if (!w->is_write && ev[i].res >= 0)
+ 					w->pending_aio->offset = ev[i].res;
