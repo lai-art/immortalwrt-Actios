@@ -1,0 +1,18 @@
+diff --git a/router/peripheral-rpmsg.c b/router/peripheral-rpmsg.c
+index 5e5e0e3..7aad485 100644
+--- a/router/peripheral-rpmsg.c
++++ b/router/peripheral-rpmsg.c
+@@ -267,7 +267,12 @@ static const char *peripheral_udev_get_remoteproc(struct udev_device *dev)
+ 	if (p)
+ 		return p;
+ 
+-	return peripheral_udev_get_remoteproc(parent);
++	/* Fallback for mainline rpmsg: rpmsg_device has no "rpmsg_name"
++	 * attribute; the parent char device sits directly under the rpmsg
++	 * channel device, so use its sysname (e.g.
++	 * "remoteproc1:smd-edge.DIAG.-1.-1") as the rproc key.
++	 */
++	return udev_device_get_sysname(parent);
+ }
+ 
+ static int rpmsg_perif_cntl_recv(int fd, void *data)
