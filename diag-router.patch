@@ -25,7 +25,7 @@ index a65d348..401a144 100644
  		c = getopt(argc, argv, "hs:u:");
  		if (c < 0)
 diff --git a/router/diag_cntl.c b/router/diag_cntl.c
-index 7c94ac9..306fab8 100644
+index 7c94ac9..c82bfa2 100644
 --- a/router/diag_cntl.c
 +++ b/router/diag_cntl.c
 @@ -266,6 +266,10 @@ static int diag_cntl_register(struct peripheral *peripheral,
@@ -39,6 +39,16 @@ index 7c94ac9..306fab8 100644
  	return 0;
  }
  
+@@ -280,7 +284,8 @@ static int diag_cntl_feature_mask(struct peripheral *peripheral,
+ 	local_mask |= DIAG_FEATURE_DIAG_MASTER_SETS_COMMON_MASK;
+ 	if (peripheral->cmd_fd >= 0)
+ 		local_mask |= DIAG_FEATURE_REQ_RSP_SUPPORT;
+-	local_mask |= DIAG_FEATURE_APPS_HDLC_ENCODE;
++	/* SMD DIAG channel is already HDLC-framed by the modem; do not
++	 * negotiate APPS_HDLC_ENCODE (causes double framing). */
+ 	if (peripheral->sockets)
+ 		local_mask |= DIAG_FEATURE_SOCKETS_ENABLED;
+ 	local_mask |= DIAG_FEATURE_DIAG_ID;
 diff --git a/router/dm.c b/router/dm.c
 index 94e174c..70e9547 100644
 --- a/router/dm.c
