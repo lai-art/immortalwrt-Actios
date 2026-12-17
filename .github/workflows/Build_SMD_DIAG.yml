@@ -11,7 +11,6 @@ env:
   KERNEL_REPO: https://github.com/msm8916-mainline/linux.git
   KERNEL_COMMIT: 93a71ee9468dd8d47a9e082e5d818608f08712e3
   MODULE_DIR: diag-module
-  CCACHE_DIR: /tmp/ccache
 
 jobs:
   build:
@@ -20,19 +19,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache kernel build objects
-        uses: actions/cache@v4
-        with:
-          path: kernel-cache
-          key: kernel-8916-${{ github.sha }}
-          restore-keys: |
-            kernel-8916-
-
       - name: Install cross toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu bc bison flex \
-            libssl-dev libelf-dev dwarves build-essential ccache
+            libssl-dev libelf-dev dwarves build-essential
 
       - name: Clone kernel at exact UFI003 commit
         run: |
@@ -40,21 +31,15 @@ jobs:
           cd kernel
           git checkout $KERNEL_COMMIT
 
-      - name: Build full kernel (cached)
+      - name: Build full kernel (generates Module.symvers)
         run: |
           cd kernel
           make ARCH=arm64 ufi003_defconfig
           scripts/config --enable MODULES
           make ARCH=arm64 olddefconfig
-          # reuse object cache across runs: full build only first time
-          if [ -d ../kernel-cache ]; then
-            cp -a ../kernel-cache/* . 2>/dev/null || true
-          fi
-          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="ccache gcc" \
+          make -j$(nproc) ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             vmlinux modules 2>&1 | tail -5
           echo "Module.symvers lines: $(wc -l < Module.symvers)"
-          mkdir -p ../kernel-cache
-          cp -a . ../kernel-cache/ 2>/dev/null || true
 
       - name: Build smd_diag module in-tree
         run: |
