@@ -27,11 +27,10 @@ jobs:
           cd kernel
           git checkout $KERNEL_COMMIT
 
-      - name: Prepare kernel with device config
+      - name: Prepare kernel with in-tree ufi003_defconfig
         run: |
           cd kernel
-          cp ../$MODULE_DIR/device.config .config
-          make ARCH=arm64 olddefconfig
+          make ARCH=arm64 ufi003_defconfig
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             prepare modules_prepare
 
